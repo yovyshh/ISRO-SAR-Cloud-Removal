@@ -1,0 +1,12 @@
+venv/
+data/
+cached_latents/
+checkpoints/
+checkpoints_controlnet/
+checkpoints_unet/
+checkpoints_sldm/
+__pycache__/
+*.pt
+*.safetensors
+*.bin
+*.exe

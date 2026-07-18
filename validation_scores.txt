@@ -1,0 +1,18 @@
+==================================
+ ISRO SAR CLOUD REMOVAL PROJECT
+ QUANTITATIVE VALIDATION SCORES
+==================================
+
+[1] STAGE 0: BASELINE (SINGLE-STAGE DIFFUSION CONTROLNET)
+- Architecture: Stable Diffusion Inpainting + SAR ControlNet (Epoch 10)
+- Validation Set: 50 held-out diverse samples from Kaggle SEN12MS dataset
+- Inference: 50 DDIM steps (from pure Gaussian noise)
+
+SCORES:
+- Mean PSNR: 24.88 dB
+- Mean SSIM: 0.8562
+
+NOTES:
+- SSIM (0.8562) confirms strong structural preservation from the SAR ControlNet.
+- PSNR (24.88 dB) is suppressed due to "Spectral Drift" (color inaccuracy and flat textures when generating from pure noise).
+- Target to beat with Coarse-to-Fine U-Net Architecture: PSNR > 30 dB.
