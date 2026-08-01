@@ -1,0 +1,53 @@
+# =============================================================================
+# AGFlow Training — Test Run Configuration (128×128 crops)
+# =============================================================================
+# Purpose: Quick smoke test on ~30-60 GB subset (~2-5% of full dataset)
+#          to validate data pipeline, model forward pass, and loss convergence.
+# Estimated time: 1-2 hours on 1× A100, ~30 min on 4× A100
+# =============================================================================
+
+data:
+  root: /path/to/sen12ms_ts_cr     # Set this to your dataset location
+  subset_size: 0.02                # Use 2% of patches (~1000 patches)
+  subset_seed: 42                  # Fixed seed for reproducible subset
+  crop_size: 128                   # Patch crop size (128×128)
+  temporal_window: 15              # Frames per training sample (T=15)
+  bands_s2: 10                     # Sentinel-2 bands (all except atmospheric)
+  bands_s1: 3                      # Sentinel-1 channels (VV, VH, VV/VH)
+  normalize: true                  # Apply dataset normalization
+  augment: false                   # No augmentation for test run
+
+model:
+  depth: 4                         # Transformer depth (SDT layers)
+  hidden_dim: 256                  # Token embedding dimension (M)
+  patch_size: 4                    # Patch size (p=4)
+  num_heads: 4                     # Attention heads
+  mlp_ratio: 4.0                   # MLP hidden = hidden_dim * mlp_ratio
+  dropout: 0.0                     # No dropout during training
+  use_rope: true                   # Rotary temporal encoding
+  use_time_bias: true              # Learned day-difference bias
+  use_query_relative: true         # Query-relative date embedding
+
+training:
+  batch_size: 16                   # Per GPU batch size
+  num_epochs: 50                   # Test run: 50 epochs (full: 3000)
+  learning_rate: 2.0e-4            # Adam learning rate
+  weight_decay: 0.0                # No weight decay
+  lr_schedule: multistep           # MultiStepLR scheduler
+  lr_milestones: [1000, 2000]      # Milestones (extended for full run)
+  lr_gamma: 0.5                    # LR decay factor
+  mixed_precision: bf16            # bf16 or fp16 (set based on GPU support)
+  gradient_clip: 1.0               # Max gradient norm
+  save_every: 10                   # Save checkpoint every N epochs
+  log_every: 20                    # Log every N steps
+  validate_every: 10               # Validate every N epochs
+
+data_loading:
+  num_workers: 4                   # Data loader workers
+  prefetch_factor: 2               # Prefetch batches
+  pin_memory: true                 # Pin memory for GPU transfer
+
+logging:
+  log_dir: ./logs/test_128
+  checkpoint_dir: ./checkpoints/test_128
+  use_tensorboard: true

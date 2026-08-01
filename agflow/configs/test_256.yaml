@@ -1,0 +1,54 @@
+# =============================================================================
+# AGFlow Training — Test Run Configuration (256×256 crops)
+# =============================================================================
+# Purpose: Same smoke test but at native SEN12MS-TS-CR resolution to check
+#          memory limits and model capacity at full resolution.
+# NOTE: Requires A100 80GB for batch size 8-16.
+#       On A100 40GB, reduce batch_size to 4-8.
+# =============================================================================
+
+data:
+  root: /path/to/sen12ms_ts_cr
+  subset_size: 0.02
+  subset_seed: 42
+  crop_size: 256                   # Full native resolution
+  temporal_window: 15
+  bands_s2: 10
+  bands_s1: 3
+  normalize: true
+  augment: false
+
+model:
+  depth: 4
+  hidden_dim: 256
+  patch_size: 8                    # Larger patch for 256×256: (256/8)²=1024 tokens
+  num_heads: 4
+  mlp_ratio: 4.0
+  dropout: 0.0
+  use_rope: true
+  use_time_bias: true
+  use_query_relative: true
+
+training:
+  batch_size: 8                    # 8 per GPU (256×256 is 4× larger than 128×128)
+  num_epochs: 50
+  learning_rate: 1.0e-4            # Lower LR for larger resolution
+  weight_decay: 0.0
+  lr_schedule: multistep
+  lr_milestones: [1000, 2000]
+  lr_gamma: 0.5
+  mixed_precision: bf16
+  gradient_clip: 1.0
+  save_every: 10
+  log_every: 20
+  validate_every: 10
+
+data_loading:
+  num_workers: 4
+  prefetch_factor: 2
+  pin_memory: true
+
+logging:
+  log_dir: ./logs/test_256
+  checkpoint_dir: ./checkpoints/test_256
+  use_tensorboard: true

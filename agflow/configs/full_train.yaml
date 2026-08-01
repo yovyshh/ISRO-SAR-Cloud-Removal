@@ -1,0 +1,60 @@
+# =============================================================================
+# AGFlow Training — Full Dataset Configuration (400 GB)
+# =============================================================================
+# Purpose: Full-scale training on complete SEN12MS-TS-CR dataset.
+# Hardware: 8-16× A100 80GB recommended.
+# Estimated time: ~5-10 days for 3000 epochs.
+# =============================================================================
+
+data:
+  root: /path/to/sen12ms_ts_cr
+  subset_size: 1.0                 # Use 100% of dataset
+  crop_size: 128                   # 128×128 (paper default, faster + proven)
+  temporal_window: 15
+  bands_s2: 10
+  bands_s1: 3
+  normalize: true
+  augment: true                    # Enable augmentation for generalization
+
+model:
+  depth: 4                         # Can try 6-8 for deeper model
+  hidden_dim: 256
+  patch_size: 4
+  num_heads: 4
+  mlp_ratio: 4.0
+  dropout: 0.1                     # Small dropout for regularization
+  use_rope: true
+  use_time_bias: true
+  use_query_relative: true
+
+training:
+  batch_size: 16                   # Per GPU (scale with num_gpus)
+  num_epochs: 3000                 # Paper default
+  learning_rate: 2.0e-4
+  weight_decay: 1.0e-5             # Small weight decay for regularization
+  lr_schedule: multistep
+  lr_milestones: [1000, 2000]      # Reduce LR at 33% and 66%
+  lr_gamma: 0.5
+  mixed_precision: bf16
+  gradient_clip: 1.0
+  save_every: 100                  # Save less frequently (big model)
+  log_every: 50
+  validate_every: 50
+
+  # Distributed training
+  distributed:
+    enabled: true
+    backend: nccl
+    find_unused_parameters: false
+
+data_loading:
+  num_workers: 8                   # More workers for full dataset
+  prefetch_factor: 4
+  pin_memory: true
+
+logging:
+  log_dir: ./logs/full_run
+  checkpoint_dir: ./checkpoints/full_run
+  use_tensorboard: true
+  save_best: true                  # Only keep best checkpoint by validation loss
+  max_checkpoints: 3               # Keep at most 3 checkpoints to save disk
