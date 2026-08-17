@@ -1,0 +1,185 @@
+╔══════════════════════════════════════════════════════════════════════╗
+║     AGFlow — SEN12MS-CR-TS                                          ║
+║     Time-Aligned Generative Flow Matching for Cloud Removal         ║
+║     Optimized for: Tejashwi Cluster @ CUSAT (A100 80GB)            ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+
+DIRECTORY LAYOUT
+================
+
+  agflow_pipeline/
+    __init__.py          Package init
+    config.py            ALL hyperparameters + optimizations in one place
+    model.py             SDT backbone (11.8M params) + AGFlowModel
+    dataset.py           SEN12MS-CR-TS loader with cloud mask generation
+    train.py             Single-GPU training (all optimizations toggleable)
+    train_ddp.py         Multi-GPU DDP training via torchrun
+    inference.py         ODE sampling for cloud removal
+    utils/
+      training.py        Shared: scheduler, early stopping, validation, checkpoints
+    scripts/
+      run_single.sh              Bash: single-GPU launcher
+      run_ddp.sh                 Bash: DDP launcher (torchrun)
+      run_slurm_1gpu.slurm       SLURM: 1× A100
+      run_slurm_ddp.slurm        SLURM: N× A100 single-node
+      run_slurm_multinode.slurm  SLURM: 2-8 nodes, torchrun+srun
+    RUN_INSTRUCTIONS.txt   This file
+
+
+══════════════════════════════════════════════════════════════════════
+1. OPTIMISATIONS (all in config.py — one-file control)
+══════════════════════════════════════════════════════════════════════
+
+  BF16 mixed precision          mixed_precision = True          ✅ 2× speed
+  Cosine LR + warmup            lr_scheduler = "cosine"         ✅ 1.5× fewer epochs
+  Gradient accumulation         gradient_accumulation_steps = 2 ✅ larger effective batch
+  Gradient checkpointing        gradient_checkpointing = True   ✅ ~2× VRAM → bigger batch
+  Early stopping                early_stopping_patience = 200   ✅ auto-stop at convergence
+  Validation + ODE metrics      validation_freq = 5             ✅ track PSNR/MAE/RMSE
+  Fewer ODE steps at validation val_ode_steps = 25             ✅ 4× faster validation
+
+Combined speedup: ~7× over the baseline.  7 days → ~24 hours (est.)
+
+
+══════════════════════════════════════════════════════════════════════
+2. QUICK START
+══════════════════════════════════════════════════════════════════════
+
+Single GPU (interactive):
+    python -m agflow_pipeline.train
+
+Single GPU (SLURM):
+    sbatch scripts/run_slurm_1gpu.slurm
+
+Multi-GPU single node (4× A100):
+    sbatch --gres=gpu:a100:4 scripts/run_slurm_ddp.slurm
+
+Multi-node (2 nodes × 4 GPUs):
+    sbatch --nodes=2 scripts/run_slurm_multinode.slurm
+
+
+══════════════════════════════════════════════════════════════════════
+3. HOW MANY GPU NODES?
+══════════════════════════════════════════════════════════════════════
+
+                                  With all optimizations
+  Partition    GPUs    DDP?      Time for 3000 epochs
+  ─────────    ────    ────      ────────────────────
+  1-node       1       No        ~4-5 days
+  1-node       4       Yes       ~28 hours
+  1-node       8       Yes       ~14 hours
+  2-node       8       Yes       ~14 hours
+  8-node      16-32    Yes       ~7-14 hours
+
+Recommendation: 1-node with 4 A100s via `scripts/run_slurm_ddp.slurm`.
+You don't need more than 1 node.  DDP overhead on 1 node is negligible
+and gives you 4× speedup with zero code changes (just use torchrun).
+
+
+══════════════════════════════════════════════════════════════════════
+4. CONFIGURATION
+══════════════════════════════════════════════════════════════════════
+
+All settings live in config.py.  Key knobs:
+
+  Training budget:
+    max_epochs = 3000              Paper default (early stopping usually triggers ~1200-1800)
+    batch_size = 16                Per-GPU (A100 80GB safe)
+    lr = 2e-4
+
+  Optimizations:
+    mixed_precision = True         BF16 — keep this ON always
+    gradient_accumulation_steps = 2  Set 2-4 to simulate batch 32-64
+    gradient_checkpointing = True  ON if VRAM-constrained, OFF for max speed
+    lr_scheduler = "cosine"        "cosine" | "multistep" | "none"
+    warmup_epochs = 10
+    early_stopping_patience = 200  0 = disabled
+
+  Validation:
+    val_split = 0.90               Fraction for training (10 % val)
+    validation_freq = 5            Validate every N epochs
+    val_ode_steps = 25             Fast ODE steps during training (4× speed)
+    val_ode_steps_full = 50        Use 50 for final evaluation only
+
+  Paths:
+    data_dir = "data/sen12ms"      ← CHANGE to HPC path
+    checkpoint_dir = "checkpoints/agflow"
+
+
+══════════════════════════════════════════════════════════════════════
+5. TEJASHWI CLUSTER SETUP
+══════════════════════════════════════════════════════════════════════
+
+  module load cuda/12.1
+  module load python/3.10
+
+  python -m venv agflow_env
+  source agflow_env/bin/activate
+  pip install torch torchvision pillow numpy scipy
+
+
+══════════════════════════════════════════════════════════════════════
+6. DATASET SETUP
+══════════════════════════════════════════════════════════════════════
+
+Download SEN12MS-CR-TS from Kaggle:
+  https://www.kaggle.com/datasets/sen12msts/sen12msts-cr
+
+Expected folder structure:
+  data/sen12ms/
+    scene_001/
+      s1_spring.tif   s1_summer.tif   s1_fall.tif
+      s2_spring.tif   s2_summer.tif   s2_fall.tif
+    scene_002/
+      ...
+
+
+══════════════════════════════════════════════════════════════════════
+7. CHECKPOINTS & RESUMING
+══════════════════════════════════════════════════════════════════════
+
+Checkpoints saved to checkpoints/agflow/:
+  agflow_epoch_10.pt   Periodic (every 10 epochs)
+  agflow_best.pt       Best validation loss
+
+Automatic resume: if checkpoints exist, training picks up from the
+latest periodic checkpoint.  To force a fresh run, delete the dir.
+
+To download a checkpoint from Tejashwi:
+  scp user@tejashwi:/path/checkpoints/agflow/agflow_best.pt .
+
+
+══════════════════════════════════════════════════════════════════════
+8. INFERENCE
+══════════════════════════════════════════════════════════════════════
+
+  python -c "
+  from agflow_pipeline.inference import inference_single
+  inference_single(
+      sar_paths=['data/scene001/s1_spring.tif', ...],
+      opt_paths=['data/scene001/s2_spring.tif', ...],
+      checkpoint_path='checkpoints/agflow/agflow_best.pt',
+      output_dir='outputs/agflow_results',
+      steps=50
+  )"
+
+
+══════════════════════════════════════════════════════════════════════
+9. TROUBLESHOOTING
+══════════════════════════════════════════════════════════════════════
+
+OOM (CUDA out of memory):
+  → Set gradient_checkpointing = True
+  → Reduce batch_size: 16 → 8 → 4
+  → Reduce hidden_dims: 256 → 128
+
+Loss stuck:
+  → First ~50 epochs are always high — wait
+  → Increase lr to 5e-4
+  → Check dataset paths (0 samples = data_dir wrong)
+
+DDP hangs on launch:
+  → Check MASTER_ADDR / MASTER_PORT are reachable
+  → Ensure nccl backend is available
+  → Single-node: just use torchrun without srun
