@@ -10,6 +10,17 @@ Entry points:
 
 from .config import config, AGFlowConfig
 from .model import AGFlowModel, SequentialDenoisingTransformer
-from .dataset import SEN12MSTSCRDataset
-from .train import train
-from .inference import inference_single
+
+
+def __getattr__(name):
+    """Lazy imports for dataset/train/inference (avoid PIL/torchvision at module level)."""
+    if name == 'SEN12MSTSCRDataset':
+        from .dataset import SEN12MSTSCRDataset
+        return SEN12MSTSCRDataset
+    if name == 'train':
+        from .train import train
+        return train
+    if name == 'inference_single':
+        from .inference import inference_single
+        return inference_single
+    raise AttributeError(f"module 'agflow_pipeline' has no attribute {name!r}")

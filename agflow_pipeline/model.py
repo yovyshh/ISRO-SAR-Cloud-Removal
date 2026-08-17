@@ -24,43 +24,42 @@ class RotaryPositionalEncoding(nn.Module):
     """
     def __init__(self, dim, max_seq_len=30):
         super().__init__()
+        half = dim // 2
         inv_freq = 1.0 / (10000 ** (torch.arange(0, dim, 2).float() / dim))
         self.register_buffer('inv_freq', inv_freq)
+        self.dim = dim
         self.max_seq_len = max_seq_len
         
-        # Precompute rotation matrices
+        # Precompute half-dim cos/sin for split-pair rotation
         t = torch.arange(max_seq_len, dtype=torch.float32)
-        freqs = torch.einsum('i,j->ij', t, inv_freq)  # [max_seq_len, dim//2]
-        emb = torch.cat([freqs, freqs], dim=-1)  # [max_seq_len, dim]
-        self.register_buffer('cos_cached', emb.cos(), persistent=False)
-        self.register_buffer('sin_cached', emb.sin(), persistent=False)
+        freqs = torch.einsum('i,j->ij', t, inv_freq)  # [max_seq, D//2]
+        self.register_buffer('cos_half', freqs.cos(), persistent=False)
+        self.register_buffer('sin_half', freqs.sin(), persistent=False)
     
     def forward(self, x, positions=None):
         """
         x: [B, H, N, D] where N is temporal dimension
-        positions: [B, N] temporal positions (day-of-year or index)
+        positions: [B, N] temporal positions (day-of-year or index).
+                   If None, no rotation is applied (passthrough).
         Returns: rotated x
         """
-        B, H, N, D = x.shape
-        
         if positions is None:
-            positions = torch.arange(N, device=x.device).unsqueeze(0).expand(B, N)
-        
-        # Get cos/sin for positions: [B, N, D]
-        cos = self.cos_cached[positions]  # [B, N, D]
-        sin = self.sin_cached[positions]  # [B, N, D]
-        
-        # Reshape for broadcasting: [B, 1, N, D]
-        cos = cos.unsqueeze(1)
-        sin = sin.unsqueeze(1)
-        
-        # Rotate: split into pairs and apply rotation
-        x1, x2 = x[..., :D//2], x[..., D//2:]
+            return x
+
+        B, H, N, D = x.shape
+
+        # Get half-dim cos/sin for positions: [B, N, D//2]
+        cos = self.cos_half[positions].unsqueeze(1)  # [B, 1, N, D//2]
+        sin = self.sin_half[positions].unsqueeze(1)  # [B, 1, N, D//2]
+
+        # Split into pairs and apply 2D rotation
+        half = D // 2
+        x1, x2 = x[..., :half], x[..., half:]
         x_rotated = torch.cat([
             x1 * cos - x2 * sin,
             x1 * sin + x2 * cos
         ], dim=-1)
-        
+
         return x_rotated
 
 
@@ -219,14 +218,13 @@ class SDTBlock(nn.Module):
         # --- Temporal self-attention with RoPE (across time, per patch) ---
         # Reshape: [B*P, T, C]
         h_temporal = h.permute(0, 2, 1, 3).reshape(B * P, T, C)
-        
-        # Expand dates for patches: [B, T] -> [B*P, T]
-        temporal_positions = None
-        if dates_opt is not None:
-            temporal_positions = dates_opt.repeat_interleave(P, dim=0)  # [B*P, T]
-        
+
+        # RoPE uses sequential frame indices (0..T-1), not day-of-year.
+        # Day-of-year dates are used separately in SAR cross-attention bias.
+        frame_indices = torch.arange(T, device=h.device).unsqueeze(0).expand(B * P, T)
+
         h_temporal = self.norm1(h_temporal, c.repeat_interleave(P, dim=0))
-        h_temporal = self.temporal_attn(h_temporal, temporal_positions=temporal_positions)
+        h_temporal = self.temporal_attn(h_temporal, temporal_positions=frame_indices)
         h_temporal = h_temporal.reshape(B, P, T, C).permute(0, 2, 1, 3)
         h = h + h_temporal
 

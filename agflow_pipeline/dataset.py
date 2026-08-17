@@ -2,7 +2,6 @@ import os
 import torch
 import numpy as np
 from torch.utils.data import Dataset, DataLoader
-from torchvision import transforms
 from PIL import Image
 from pathlib import Path
 from .config import config
@@ -45,11 +44,8 @@ class SEN12MSTSCRDataset(Dataset):
         
         self._scan_directory()
         
-        self.transform = transforms.Compose([
-            transforms.Resize((config.img_size, config.img_size)),
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.5, 0.5, 0.5], std=[0.5, 0.5, 0.5])
-        ])
+        # Transform: PIL → resized tensor with normalization (no torchvision needed)
+        self._img_size = config.img_size
 
     def _scan_directory(self):
         """Scan the dataset directory and build a list of time series samples."""
@@ -141,6 +137,16 @@ class SEN12MSTSCRDataset(Dataset):
         mask = gaussian_filter(mask.clip(0, 1), sigma=5)
         return (mask > 0.5).astype(np.float32)
 
+    def _transform(self, img):
+        """Resize, convert to tensor, and normalize without torchvision."""
+        img = img.resize((self._img_size, self._img_size), Image.Resampling.BILINEAR)
+        # PIL RGB → numpy → torch tensor [C, H, W] float32
+        arr = np.array(img, dtype=np.float32) / 255.0
+        tensor = torch.from_numpy(arr).permute(2, 0, 1)  # [C, H, W]
+        # Normalize: (x - 0.5) / 0.5 = 2*x - 1
+        tensor = tensor * 2.0 - 1.0
+        return tensor
+
     def __getitem__(self, idx):
         sample = self.samples[idx]
         s1_paths = sample['s1_paths']
@@ -164,8 +170,8 @@ class SEN12MSTSCRDataset(Dataset):
             s1_img = Image.open(s1_paths[s1_idx]).convert('RGB')
             s2_img = Image.open(s2_paths[s2_idx]).convert('RGB')
             
-            s1_imgs.append(self.transform(s1_img))
-            s2_clean_imgs.append(self.transform(s2_img))
+            s1_imgs.append(self._transform(s1_img))
+            s2_clean_imgs.append(self._transform(s2_img))
         
         # Stack into tensors: [T, C, H, W]
         s1_tensor = torch.stack(s1_imgs, dim=0)       # [T, C, H, W]
